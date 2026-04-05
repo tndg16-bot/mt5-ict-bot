@@ -1,0 +1,1202 @@
+// This work is licensed under a Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
+// Based on LuxAlgo's ICT Concepts design language
+// Custom additions: OTE Zone, CRT Targets, 200EMA, Confluence Dashboard, Entry Signals
+
+//@version=5
+indicator("ICT v4-weinkya [All-in-One]", "ICTv4-AIO"
+  , overlay = true
+  , max_lines_count  = 500
+  , max_boxes_count  = 500
+  , max_labels_count = 500
+  , max_bars_back    = 3000)
+
+//-----------------------------------------------------------------------------}
+// Constants & Strings
+//-----------------------------------------------------------------------------{
+string MODE_TIP  = 'Present: last 500 bars only\nHistorical: all bars'
+string OTE_TIP   = 'OTE zone (0.618-0.786 Fib retracement)\nwith 3-split entry levels'
+string CRT_TIP   = 'CRT TP from Daily candle range\nTP1=nearest liquidity, TP2=daily range, TP3=extension'
+string DASH_TIP  = 'Confluence scoring dashboard\nShows all ICT factors + score'
+
+//-----------------------------------------------------------------------------}
+// Settings
+//-----------------------------------------------------------------------------{
+// ─── General ───
+i_mode  = input.string('Present', 'Mode', options=['Present','Historical'], tooltip=MODE_TIP)
+
+// ─── Market Structures ───
+showMS  = input.bool(true,  '',              group='Market Structures', inline='MS')
+i_len   = input.int(5,      '     Length  ', group='Market Structures', inline='MS', minval=3, maxval=10)
+iMSS    = input.bool(true,  '       MSS  ', group='Market Structures', inline='M1')
+cMSSbl  = input.color(color.new(#00e6a1,0), 'bullish',  group='Market Structures', inline='M1')
+cMSSbr  = input.color(color.new(#e60400,0), 'bearish',  group='Market Structures', inline='M1')
+iBOS    = input.bool(true,  '       BOS  ', group='Market Structures', inline='BS')
+cBOSbl  = input.color(color.new(#00e6a1,0), 'bullish',  group='Market Structures', inline='BS')
+cBOSbr  = input.color(color.new(#e60400,0), 'bearish',  group='Market Structures', inline='BS')
+
+// ─── Order Blocks ───
+showOB    = input.bool(true,  'Show Order Blocks',   group='Order Blocks')
+ob_len    = input.int(10,     'Swing Lookback',      group='Order Blocks', minval=3)
+showBull  = input.int(1,      'Show Last Bullish OB',group='Order Blocks', minval=0)
+showBear  = input.int(1,      'Show Last Bearish OB',group='Order Blocks', minval=0)
+useBody   = input.bool(true,  'Use Candle Body')
+bullCss    = input.color(color.new(#3e89fa,0),  'Bullish OB  ', group='Order Blocks', inline='blcss')
+bullBrkCss = input.color(color.new(#4785f9,85), 'Break  ',      group='Order Blocks', inline='blcss')
+bearCss    = input.color(color.new(#FF3131,0),  'Bearish OB',   group='Order Blocks', inline='brcss')
+bearBrkCss = input.color(color.new(#f9ff57,85), 'Break',        group='Order Blocks', inline='brcss')
+
+// ─── Fair Value Gaps ───
+showFVG   = input.bool(true,  'Show FVGs',          group='Fair Value Gaps')
+visFVG    = input.int(2,      '# Visible FVGs',     group='Fair Value Gaps', minval=1, maxval=20)
+cFVGbl    = input.color(color.new(#00e676,0), 'Bullish FVG  ', group='Fair Value Gaps', inline='fbl')
+cFVGblBR  = input.color(color.new(#808000,0), 'Break',         group='Fair Value Gaps', inline='fbl')
+cFVGbr    = input.color(color.new(#ff5252,0), 'Bearish FVG ',  group='Fair Value Gaps', inline='fbr')
+cFVGbrBR  = input.color(color.new(#FF0000,0), 'Break',         group='Fair Value Gaps', inline='fbr')
+
+// ─── Liquidity ───
+showLq    = input.bool(true,   'Show Liquidity',       group='Liquidity')
+lq_margin = 10 / input.float(4, 'margin',              group='Liquidity', step=0.1, minval=2, maxval=7)
+visLiq    = input.int(2,       '# Visible Liq. boxes', group='Liquidity', minval=1, maxval=50)
+cLIQ_B    = input.color(color.new(#fa451c,0), 'Buyside Liquidity  ', group='Liquidity')
+cLIQ_S    = input.color(color.new(#1ce4fa,0), 'Sellside Liquidity',  group='Liquidity')
+
+// ─── OTE Zone ─── (v4 custom)
+showOTE    = input.bool(true,  'Show OTE Zone',        group='OTE Zone', tooltip=OTE_TIP)
+showSplit  = input.bool(true,  'Show 3-Split Levels',  group='OTE Zone')
+cOTE       = input.color(color.new(#ffd700,0), 'OTE Color', group='OTE Zone')
+
+// ─── CRT Targets ─── (v4 custom)
+showCRT    = input.bool(true,   'Show CRT Targets',    group='CRT Targets', tooltip=CRT_TIP)
+cTP1       = input.color(color.new(#26a69a,0), 'TP1',  group='CRT Targets', inline='tp')
+cTP2       = input.color(color.new(#42a5f5,0), 'TP2',  group='CRT Targets', inline='tp')
+cTP3       = input.color(color.new(#ab47bc,0), 'TP3',  group='CRT Targets', inline='tp')
+
+// ─── Confirmation ─── (v4 custom)
+showEMA    = input.bool(true,  'Show 200 EMA',        group='Confirmation')
+cEMA       = input.color(color.new(#b2b5be,50), 'EMA Color', group='Confirmation')
+showWick   = input.bool(true,  'Wick Rejection',      group='Confirmation')
+showM15    = input.bool(true,  'M15 Body Confirm',    group='Confirmation', tooltip='M15足の方向確認（前M15足のclose>openで強気/close<openで弱気）')
+
+// ─── Premium & Discount ───
+showPD     = input.bool(false, 'Show Premium/Discount', group='Premium & Discount')
+premium_css  = input.color(#f23645, 'Premium',     group='Premium & Discount', inline='pd')
+eq_css       = input.color(#b2b5be, 'Equilibrium', group='Premium & Discount', inline='pd')
+discount_css = input.color(#089981, 'Discount',    group='Premium & Discount', inline='pd')
+
+// ─── Killzones ───
+showKZ    = input.bool(false,  'Show Killzones',       group='Killzones')
+showNy    = input.bool(true,   'New York    ',         group='Killzones', inline='ny') and showKZ
+nyCss     = input.color(color.new(#ff5d00,93), '',     group='Killzones', inline='ny')
+showLdno  = input.bool(true,   'London Open',          group='Killzones', inline='lo') and showKZ
+ldnoCss   = input.color(color.new(#00bcd4,93), '',     group='Killzones', inline='lo')
+showLdnc  = input.bool(true,   'London Close',         group='Killzones', inline='lc') and showKZ
+ldncCss   = input.color(color.new(#2157f3,93), '',     group='Killzones', inline='lc')
+showAsia  = input.bool(true,   'Asian       ',         group='Killzones', inline='as') and showKZ
+asiaCss   = input.color(color.new(#e91e63,93), '',     group='Killzones', inline='as')
+
+// ─── Dashboard ─── (v4 custom)
+showDash   = input.bool(true,  'Show Dashboard',       group='Dashboard', tooltip=DASH_TIP)
+dashPos    = input.string('Top Right', 'Position',     group='Dashboard', options=['Top Right','Top Left','Bottom Right','Bottom Left'])
+
+// ─── Entry History ─── (v4 custom)
+showHist    = input.bool(true,  'Show Entry History',   group='Entry History', tooltip='Record past BUY/SELL signals with Entry/SL/TP1/TP2/TP3 levels and hit status')
+maxHist     = input.int(80,     '# Max Tracked Entries',group='Entry History', minval=1, maxval=100, tooltip='Pine hard limit is 500 lines/labels total. Each entry uses 5 of each, so 80-100 is safe.')
+slBuffATR   = input.float(0.5,  'SL Buffer (ATR mult)', group='Entry History', minval=0.1, maxval=5, step=0.1)
+rr_tp1      = input.float(1.0,  'TP1 RR',  group='Entry History', inline='rr', minval=0.2, step=0.1)
+rr_tp2      = input.float(2.0,  'TP2 RR',  group='Entry History', inline='rr', minval=0.5, step=0.1)
+rr_tp3      = input.float(3.0,  'TP3 RR',  group='Entry History', inline='rr', minval=0.5, step=0.1)
+histMinScore= input.int(2,      'Min Confluence Score', group='Entry History', minval=1, maxval=9, tooltip='Lower = more historical entries shown')
+cHistEnt    = input.color(color.new(#ffeb3b, 0),  'Entry ', group='Entry History', inline='hc')
+cHistSL     = input.color(color.new(#f23645, 0),  'SL ',    group='Entry History', inline='hc')
+cHistTP     = input.color(color.new(#089981, 0),  'TP ',    group='Entry History', inline='hc')
+
+// ─── Trade Stats Panel ─── (v4 custom)
+showStats   = input.bool(true,  'Show Stats Panel',     group='Stats Panel', tooltip='Trade count, Win/Loss, and P&L in the visible chart range')
+statsPos    = input.string('Bottom Right', 'Position',  group='Stats Panel', options=['Top Right','Top Left','Bottom Right','Bottom Left'])
+statsScope  = input.string('Visible Range', 'Scope',    group='Stats Panel', options=['Visible Range','All Tracked'], tooltip='Visible Range = only count entries in the current chart view')
+
+//-----------------------------------------------------------------------------}
+// User Defined Types
+//-----------------------------------------------------------------------------{
+type ZZ
+    int   [] d
+    int   [] x
+    float [] y
+    bool  [] b
+
+type swing
+    float y = na
+    int   x = na
+    bool  crossed = false
+
+type ob_data
+    float top     = na
+    float btm     = na
+    int   loc     = 0
+    bool  breaker = false
+    int   break_loc = na
+
+type bx_ln_lb
+    box   bx
+    line  ln
+    label lb
+
+type liq_data
+    box   bx
+    bool  broken
+    bool  brokenTop
+    bool  brokenBtm
+    line  ln
+
+type FVG_data
+    box   bx
+    bool  active
+
+type mss_state
+    int     dir
+    line [] l_mssBl
+    line [] l_mssBr
+    line [] l_bosBl
+    line [] l_bosBr
+    label[] lbMssBl
+    label[] lbMssBr
+    label[] lbBosBl
+    label[] lbBosBr
+
+// Entry history record (v4 custom)
+// status: 0=Open, 1=TP1 hit, 2=TP2 hit, 3=TP3 hit, 4=SL hit
+type entry_rec
+    int   ent_bar
+    float ent_px
+    float sl_px
+    float tp1_px
+    float tp2_px
+    float tp3_px
+    bool  is_long
+    int   status
+    int   close_bar
+    line  ent_ln
+    line  sl_ln
+    line  tp1_ln
+    line  tp2_ln
+    line  tp3_ln
+    label ent_lb
+    label sl_lb
+    label tp1_lb
+    label tp2_lb
+    label tp3_lb
+    box   trade_bx
+
+//-----------------------------------------------------------------------------}
+// Variables
+//-----------------------------------------------------------------------------{
+n        = bar_index
+hi       = high
+lo       = low
+atr_v    = ta.atr(10)
+per      = i_mode == 'Present' ? last_bar_index - n <= 500 : true
+// BTC/crypto auto-scaling: ATR-based SL buffer × 4 for crypto volatility
+_is_btc   = str.contains(syminfo.ticker, 'BTC') or str.contains(syminfo.ticker, 'XBT') or str.contains(syminfo.ticker, 'ETH')
+_sl_scale = _is_btc ? 4.0 : 1.0
+mx       = math.max(close, open)
+mn       = math.min(close, open)
+body     = math.abs(close - open)
+meanBody = ta.sma(body, i_len)
+max_v    = useBody ? mx : high
+min_v    = useBody ? mn : low
+maxSize  = 50
+bxBack   = 10
+
+// Dark theme detection (LuxAlgo method)
+r_bg = color.r(chart.bg_color)
+g_bg = color.g(chart.bg_color)
+b_bg = color.b(chart.bg_color)
+isDark = r_bg < 80 and g_bg < 80 and b_bg < 80
+
+var mss_state MSS = mss_state.new(0
+  , array.new<line>(),  array.new<line>()
+  , array.new<line>(),  array.new<line>()
+  , array.new<label>(), array.new<label>()
+  , array.new<label>(), array.new<label>())
+
+var ZZ aZZ = ZZ.new(
+  array.new<int>(maxSize, 0),
+  array.new<int>(maxSize, 0),
+  array.new<float>(maxSize, na),
+  array.new<bool>(maxSize, na))
+
+var liq_data [] b_liq_B = array.new<liq_data>(1, liq_data.new(box(na), false, false, false, line(na)))
+var liq_data [] b_liq_S = array.new<liq_data>(1, liq_data.new(box(na), false, false, false, line(na)))
+
+var ob_data [] bullish_ob = array.new<ob_data>()
+var ob_data [] bearish_ob = array.new<ob_data>()
+
+var bx_ln_lb [] a_bx_ln_lb = array.new<bx_ln_lb>()
+
+var FVG_data [] bFVG_UP = array.new<FVG_data>()
+var FVG_data [] bFVG_DN = array.new<FVG_data>()
+
+// v4 custom: Entry history
+var entry_rec [] a_entries = array.new<entry_rec>()
+
+// v4 custom: OTE zone
+var line  ote_top_ln  = na
+var line  ote_bot_ln  = na
+var box   ote_box     = na
+var line  e1_ln       = na
+var line  e2_ln       = na
+var line  e3_ln       = na
+var label e1_lb       = na
+var label e2_lb       = na
+var label e3_lb       = na
+
+// v4 custom: CRT targets
+var line  crt_tp1_ln  = na
+var line  crt_tp2_ln  = na
+var line  crt_tp3_ln  = na
+var label crt_tp1_lb  = na
+var label crt_tp2_lb  = na
+var label crt_tp3_lb  = na
+
+// v4 custom: Premium/Discount
+var box pd_prem_box = na
+var box pd_eq_box   = na
+var box pd_disc_box = na
+
+// Confluence tracking
+var int   conf_trend    = 0
+var bool  conf_ote      = false
+var bool  conf_ob       = false
+var bool  conf_fvg      = false
+var bool  conf_wick     = false
+var bool  conf_liq      = false
+var bool  conf_ema      = false
+var float conf_ob_qual  = 0.0
+
+//-----------------------------------------------------------------------------}
+// Methods & Functions
+//-----------------------------------------------------------------------------{
+method in_out(ZZ id, int d, int x1, float y1, int x2, float y2, color col, bool b_val) =>
+    id.d.unshift(d), id.x.unshift(x2), id.y.unshift(y2), id.b.unshift(b_val)
+    id.d.pop(), id.x.pop(), id.y.pop(), id.b.pop()
+
+method clear_arr(line[] l) =>
+    if l.size() > 0
+        for i = l.size()-1 to 0
+            l.pop().delete()
+
+method clear_arr(label[] l) =>
+    if l.size() > 0
+        for i = l.size()-1 to 0
+            l.pop().delete()
+
+method notransp(color css) =>
+    color.rgb(color.r(css), color.g(css), color.b(css))
+
+// LuxAlgo-style OB display
+method display_ob(ob_data id, color css, color break_css, string str) =>
+    tf_ms = timeframe.in_seconds(timeframe.period) * 1000
+    if showOB
+        if id.breaker
+            box breaker_box = box.new(id.loc, id.top, timenow + tf_ms * 10, id.btm, na, bgcolor = break_css, extend = extend.none, xloc = xloc.bar_time)
+            a_bx_ln_lb.unshift(bx_ln_lb.new(breaker_box, line(na), label(na)))
+        else
+            float y_val = str == 'bl' ? id.btm : id.top
+            string s_val = str == 'bl' ? label.style_label_up : label.style_label_down
+            new_line = line.new(id.loc, y_val, id.loc + tf_ms * 10, y_val, xloc=xloc.bar_time, color=css, width=2)
+            new_label = label.new(id.loc + tf_ms * 10, y_val, text = str == 'bl' ? '+OB' : '-OB', xloc = xloc.bar_time, style = s_val, color = color(na), textcolor = css, size = size.small)
+            a_bx_ln_lb.unshift(bx_ln_lb.new(box(na), new_line, new_label))
+
+// Swing detection for OB (LuxAlgo method)
+swings_ob(len) =>
+    var os = 0
+    var swing top_sw = swing.new(na, na)
+    var swing btm_sw = swing.new(na, na)
+    upper = ta.highest(len)
+    lower = ta.lowest(len)
+    os := high[len] > upper ? 0 : low[len] < lower ? 1 : os
+    if os == 0 and os[1] != 0
+        top_sw := swing.new(high[ob_len], bar_index[ob_len])
+    if os == 1 and os[1] != 1
+        btm_sw := swing.new(low[ob_len], bar_index[ob_len])
+    [top_sw, btm_sw]
+
+//-----------------------------------------------------------------------------}
+// Main Zigzag Draw + MSS/BOS + Liquidity (LuxAlgo core)
+//-----------------------------------------------------------------------------{
+draw_main(left) =>
+    var int dir = na, var int x1 = na, var float y1 = na
+    var int x2 = na, var float y2 = na
+    sz    = aZZ.d.size()
+    x2   := n - 1
+    ph    = ta.pivothigh(hi, left, 1)
+    pl    = ta.pivotlow(lo, left, 1)
+
+    //── Pivot High ──
+    if ph
+        dir := aZZ.d.get(0)
+        x1  := aZZ.x.get(0)
+        y1  := aZZ.y.get(0)
+        y2  := nz(hi[1])
+        if dir < 1
+            aZZ.in_out(1, x1, y1, x2, y2, color.yellow, true)
+        else
+            if dir == 1 and ph > y1
+                aZZ.x.set(0, x2), aZZ.y.set(0, y2)
+        // BSL Liquidity
+        if showLq and per and sz > 0
+            count = 0
+            st_P = 0., st_B = 0, minP = 0., maxP = 10e6
+            for i = 0 to math.min(sz, 50)-1
+                if aZZ.d.get(i) == 1
+                    if aZZ.y.get(i) > ph + atr_v * lq_margin
+                        break
+                    else
+                        if aZZ.y.get(i) > ph - atr_v * lq_margin and aZZ.y.get(i) < ph + atr_v * lq_margin
+                            count += 1, st_B := aZZ.x.get(i), st_P := aZZ.y.get(i)
+                            if aZZ.y.get(i) > minP
+                                minP := aZZ.y.get(i)
+                            if aZZ.y.get(i) < maxP
+                                maxP := aZZ.y.get(i)
+            if count > 2
+                getB = b_liq_B.get(0)
+                if st_B == getB.bx.get_left()
+                    getB.bx.set_top(math.avg(minP, maxP) + atr_v * lq_margin)
+                    getB.bx.set_rightbottom(n+10, math.avg(minP, maxP) - atr_v * lq_margin)
+                else
+                    float mid_B = math.avg(minP, maxP)
+                    box new_box_B = box.new(st_B, mid_B + atr_v * lq_margin, n + 10, mid_B - atr_v * lq_margin, text='Buyside liquidity', text_size=size.tiny, text_halign=text.align_left, text_valign=text.align_bottom, text_color=color.new(cLIQ_B, 25), bgcolor=color(na), border_color=color(na))
+                    line new_line_B = line.new(st_B, st_P, n - 1, st_P, color=color.new(cLIQ_B, 0))
+                    b_liq_B.unshift(liq_data.new(new_box_B, false, false, false, new_line_B))
+                if b_liq_B.size() > visLiq
+                    getLast = b_liq_B.pop()
+                    getLast.bx.delete(), getLast.ln.delete()
+
+    //── Pivot Low ──
+    if pl
+        dir := aZZ.d.get(0)
+        x1  := aZZ.x.get(0)
+        y1  := aZZ.y.get(0)
+        y2  := nz(lo[1])
+        if dir > -1
+            aZZ.in_out(-1, x1, y1, x2, y2, color.yellow, true)
+        else
+            if dir == -1 and pl < y1
+                aZZ.x.set(0, x2), aZZ.y.set(0, y2)
+        // SSL Liquidity
+        if showLq and per and sz > 0
+            count = 0
+            st_P = 0., st_B = 0, minP = 0., maxP = 10e6
+            for i = 0 to math.min(sz, 50)-1
+                if aZZ.d.get(i) == -1
+                    if aZZ.y.get(i) < pl - atr_v * lq_margin
+                        break
+                    else
+                        if aZZ.y.get(i) > pl - atr_v * lq_margin and aZZ.y.get(i) < pl + atr_v * lq_margin
+                            count += 1, st_B := aZZ.x.get(i), st_P := aZZ.y.get(i)
+                            if aZZ.y.get(i) > minP
+                                minP := aZZ.y.get(i)
+                            if aZZ.y.get(i) < maxP
+                                maxP := aZZ.y.get(i)
+            if count > 2
+                getB = b_liq_S.get(0)
+                if st_B == getB.bx.get_left()
+                    getB.bx.set_top(math.avg(minP, maxP) + atr_v * lq_margin)
+                    getB.bx.set_rightbottom(n+10, math.avg(minP, maxP) - atr_v * lq_margin)
+                else
+                    float mid_S = math.avg(minP, maxP)
+                    box new_box_S = box.new(st_B, mid_S + atr_v * lq_margin, n + 10, mid_S - atr_v * lq_margin, text='Sellside liquidity', text_size=size.tiny, text_halign=text.align_left, text_valign=text.align_bottom, text_color=color.new(cLIQ_S, 25), bgcolor=color(na), border_color=color(na))
+                    line new_line_S = line.new(st_B, st_P, n - 1, st_P, color=color.new(cLIQ_S, 0))
+                    b_liq_S.unshift(liq_data.new(new_box_S, false, false, false, new_line_S))
+                if b_liq_S.size() > visLiq
+                    getLast = b_liq_S.pop()
+                    getLast.bx.delete(), getLast.ln.delete()
+
+    //── MSS / BOS ──
+    if showMS
+        iH = aZZ.d.get(2) == 1 ? 2 : 1
+        iL = aZZ.d.get(2) == -1 ? 2 : 1
+        switch
+            // MSS Bullish
+            close > aZZ.y.get(iH) and aZZ.d.get(iH) == 1 and MSS.dir < 1 =>
+                MSS.dir := 1
+                if i_mode == 'Present'
+                    MSS.l_bosBl.clear_arr(), MSS.l_bosBr.clear_arr()
+                    MSS.lbBosBl.clear_arr(), MSS.lbBosBr.clear_arr()
+                    MSS.l_mssBl.clear_arr(), MSS.l_mssBr.clear_arr()
+                    MSS.lbMssBl.clear_arr(), MSS.lbMssBr.clear_arr()
+                MSS.l_mssBl.unshift(line.new(aZZ.x.get(iH), aZZ.y.get(iH), n, aZZ.y.get(iH), color=cMSSbl))
+                MSS.lbMssBl.unshift(label.new(math.round(math.avg(aZZ.x.get(iH), n)), aZZ.y.get(iH)
+                  , text='MSS', style=label.style_label_down, size=size.tiny, color=color(na), textcolor=cMSSbl))
+            // MSS Bearish
+            close < aZZ.y.get(iL) and aZZ.d.get(iL) == -1 and MSS.dir > -1 =>
+                MSS.dir := -1
+                if i_mode == 'Present'
+                    MSS.l_bosBl.clear_arr(), MSS.l_bosBr.clear_arr()
+                    MSS.lbBosBl.clear_arr(), MSS.lbBosBr.clear_arr()
+                    MSS.l_mssBl.clear_arr(), MSS.l_mssBr.clear_arr()
+                    MSS.lbMssBl.clear_arr(), MSS.lbMssBr.clear_arr()
+                MSS.l_mssBr.unshift(line.new(aZZ.x.get(iL), aZZ.y.get(iL), n, aZZ.y.get(iL), color=cMSSbr))
+                MSS.lbMssBr.unshift(label.new(math.round(math.avg(aZZ.x.get(iL), n)), aZZ.y.get(iL)
+                  , text='MSS', style=label.style_label_up, size=size.tiny, color=color(na), textcolor=cMSSbr))
+            // BOS Bullish
+            MSS.dir == 1 and close > aZZ.y.get(iH) and iBOS =>
+                bos_lev = aZZ.y.get(iH)
+                bos_x   = aZZ.x.get(iH)
+                draw_bos = true
+                if MSS.l_bosBl.size() > 0
+                    if bos_lev == MSS.l_bosBl.get(0).get_y2() or bos_lev == MSS.l_mssBl.get(0).get_y2()
+                        draw_bos := false
+                else
+                    if bos_lev == MSS.l_mssBl.get(0).get_y2()
+                        draw_bos := false
+                if draw_bos
+                    MSS.l_bosBl.unshift(line.new(bos_x, bos_lev, n, bos_lev, color=color.lime, style=line.style_dotted))
+                    MSS.lbBosBl.unshift(label.new(math.round(math.avg(bos_x, n)), bos_lev
+                      , text='BOS', style=label.style_label_down, size=size.tiny, color=color(na), textcolor=color.lime))
+            // BOS Bearish
+            MSS.dir == -1 and close < aZZ.y.get(iL) and iBOS =>
+                bos_lev = aZZ.y.get(iL)
+                bos_x   = aZZ.x.get(iL)
+                draw_bos = true
+                if MSS.l_bosBr.size() > 0
+                    if bos_lev == MSS.l_bosBr.get(0).get_y2() or bos_lev == MSS.l_mssBr.get(0).get_y2()
+                        draw_bos := false
+                else
+                    if bos_lev == MSS.l_mssBr.get(0).get_y2()
+                        draw_bos := false
+                if draw_bos
+                    MSS.l_bosBr.unshift(line.new(bos_x, bos_lev, n, bos_lev, color=color.red, style=line.style_dotted))
+                    MSS.lbBosBr.unshift(label.new(math.round(math.avg(bos_x, n)), bos_lev
+                      , text='BOS', style=label.style_label_up, size=size.tiny, color=color(na), textcolor=color.red))
+        if not iMSS and MSS.l_mssBl.size() > 0
+            MSS.l_mssBl.get(0).set_color(color(na)), MSS.lbMssBl.get(0).set_textcolor(color(na))
+        if not iMSS and MSS.l_mssBr.size() > 0
+            MSS.l_mssBr.get(0).set_color(color(na)), MSS.lbMssBr.get(0).set_textcolor(color(na))
+
+//-----------------------------------------------------------------------------}
+// Execute Main Draw
+//-----------------------------------------------------------------------------{
+draw_main(i_len)
+
+// Trim MSS/BOS arrays
+if MSS.l_bosBl.size() > 200
+    MSS.l_bosBl.pop().delete(), MSS.lbBosBl.pop().delete()
+if MSS.l_bosBr.size() > 200
+    MSS.l_bosBr.pop().delete(), MSS.lbBosBr.pop().delete()
+
+//-----------------------------------------------------------------------------}
+// Displacement / Strong Candles
+//-----------------------------------------------------------------------------{
+perc_Body = 0.36
+L_body    = high - mx < body * perc_Body and mn - low < body * perc_Body
+L_bodyUP  = body > meanBody and L_body and close > open
+L_bodyDN  = body > meanBody and L_body and close < open
+
+//-----------------------------------------------------------------------------}
+// FVG (Fair Value Gaps)
+//-----------------------------------------------------------------------------{
+imbalanceUP = L_bodyUP[1] and low > high[2]
+imbalanceDN = L_bodyDN[1] and high < low[2]
+
+if barstate.isfirst
+    for i = 0 to visFVG - 1
+        bFVG_UP.unshift(FVG_data.new(box(na), false))
+        bFVG_DN.unshift(FVG_data.new(box(na), false))
+
+if imbalanceUP and per and showFVG
+    if imbalanceUP[1]
+        bFVG_UP.get(0).bx.set_lefttop(n-2, low)
+        bFVG_UP.get(0).bx.set_rightbottom(n+8, high[2])
+    else
+        box fvg_up_box = box.new(n - 2, low, n, high[2], bgcolor=color.new(cFVGbl, 90), border_color=color.new(cFVGbl, 65), text_color=color.new(cFVGbl, 65), text_size=size.small, text='FVG')
+        bFVG_UP.unshift(FVG_data.new(fvg_up_box, true))
+        bFVG_UP.pop().bx.delete()
+
+if imbalanceDN and per and showFVG
+    if imbalanceDN[1]
+        bFVG_DN.get(0).bx.set_lefttop(n-2, low[2])
+        bFVG_DN.get(0).bx.set_rightbottom(n+8, high)
+    else
+        box fvg_dn_box = box.new(n - 2, low[2], n, high, bgcolor=color.new(cFVGbr, 90), border_color=color.new(cFVGbr, 65), text_color=color.new(cFVGbr, 65), text_size=size.small, text='FVG')
+        bFVG_DN.unshift(FVG_data.new(fvg_dn_box, true))
+        bFVG_DN.pop().bx.delete()
+
+// FVG breaks
+for i = 0 to math.min(bxBack, bFVG_UP.size()-1)
+    get_i = bFVG_UP.get(i)
+    if get_i.active
+        get_i.bx.set_right(n + 8)
+        if low < get_i.bx.get_top()
+            get_i.bx.set_border_style(line.style_dashed)
+        if low < get_i.bx.get_bottom()
+            get_i.bx.set_bgcolor(color.new(cFVGblBR, 95))
+            get_i.bx.set_border_style(line.style_dotted)
+            get_i.bx.set_right(n)
+            get_i.active := false
+
+for i = 0 to math.min(bxBack, bFVG_DN.size()-1)
+    get_i = bFVG_DN.get(i)
+    if get_i.active
+        get_i.bx.set_right(n + 8)
+        if high > get_i.bx.get_bottom()
+            get_i.bx.set_border_style(line.style_dashed)
+        if high > get_i.bx.get_top()
+            get_i.bx.set_bgcolor(color.new(cFVGbrBR, 95))
+            get_i.bx.set_border_style(line.style_dotted)
+            get_i.bx.set_right(n)
+            get_i.active := false
+
+//-----------------------------------------------------------------------------}
+// Liquidity update
+//-----------------------------------------------------------------------------{
+for i = 0 to b_liq_B.size()-1
+    x = b_liq_B.get(i)
+    if not x.broken
+        x.bx.set_right(n + 3), x.ln.set_x2(n + 3)
+        if not x.brokenTop and close > x.bx.get_top()
+            x.brokenTop := true
+        if not x.brokenBtm and close > x.bx.get_bottom()
+            x.brokenBtm := true
+        if x.brokenBtm
+            x.bx.set_bgcolor(color.new(cLIQ_B, 90)), x.ln.delete()
+            if x.brokenTop
+                x.broken := true, x.bx.set_right(n)
+
+for i = 0 to b_liq_S.size()-1
+    x = b_liq_S.get(i)
+    if not x.broken
+        x.bx.set_right(n + 3), x.ln.set_x2(n + 3)
+        if not x.brokenTop and close < x.bx.get_top()
+            x.brokenTop := true
+        if not x.brokenBtm and close < x.bx.get_bottom()
+            x.brokenBtm := true
+        if x.brokenTop
+            x.bx.set_bgcolor(color.new(cLIQ_S, 90)), x.ln.delete()
+            if x.brokenBtm
+                x.broken := true, x.bx.set_right(n)
+
+//-----------------------------------------------------------------------------}
+// Order Blocks
+//-----------------------------------------------------------------------------{
+[ob_top, ob_btm] = swings_ob(ob_len)
+blBrkConf = 0
+brBrkConf = 0
+
+if showOB and per
+    // Bullish OB
+    if close > ob_top.y and not ob_top.crossed
+        ob_top.crossed := true
+        minima = max_v[1], maxima = min_v[1], loc = time[1]
+        for i = 1 to math.max(1, n - ob_top.x - 1)
+            minima := math.min(min_v[i], minima)
+            maxima := minima == min_v[i] ? max_v[i] : maxima
+            loc    := minima == min_v[i] ? time[i] : loc
+        bullish_ob.unshift(ob_data.new(maxima, minima, loc))
+
+    if bullish_ob.size() > 0
+        for i = bullish_ob.size()-1 to 0
+            el = bullish_ob.get(i)
+            if not el.breaker
+                if math.min(close, open) < el.btm
+                    el.breaker := true, el.break_loc := time
+            else
+                if close > el.top
+                    bullish_ob.remove(i)
+                else if i < showBull and ob_top.y < el.top and ob_top.y > el.btm
+                    blBrkConf := 1
+
+    // Bearish OB
+    if close < ob_btm.y and not ob_btm.crossed
+        ob_btm.crossed := true
+        minima = min_v[1], maxima = max_v[1], loc = time[1]
+        for i = 1 to math.max(1, n - ob_btm.x - 1)
+            maxima := math.max(max_v[i], maxima)
+            minima := maxima == max_v[i] ? min_v[i] : minima
+            loc    := maxima == max_v[i] ? time[i] : loc
+        bearish_ob.unshift(ob_data.new(maxima, minima, loc))
+
+    if bearish_ob.size() > 0
+        for i = bearish_ob.size()-1 to 0
+            el = bearish_ob.get(i)
+            if not el.breaker
+                if math.max(close, open) > el.top
+                    el.breaker := true, el.break_loc := time
+            else
+                if close < el.btm
+                    bearish_ob.remove(i)
+                else if i < showBear and ob_btm.y > el.btm and ob_btm.y < el.top
+                    brBrkConf := 1
+
+// Display OBs on last bar
+if barstate.islast and showOB
+    if a_bx_ln_lb.size() > 0
+        for i = a_bx_ln_lb.size()-1 to 0
+            item = a_bx_ln_lb.remove(i)
+            item.bx.delete(), item.ln.delete(), item.lb.delete()
+    if showBull > 0 and bullish_ob.size() > 0
+        for i = 0 to math.min(showBull, bullish_ob.size())-1
+            bullish_ob.get(i).display_ob(bullCss, bullBrkCss, 'bl')
+    if showBear > 0 and bearish_ob.size() > 0
+        for i = 0 to math.min(showBear, bearish_ob.size())-1
+            bearish_ob.get(i).display_ob(bearCss, bearBrkCss, 'br')
+
+//-----------------------------------------------------------------------------}
+// Killzones
+//-----------------------------------------------------------------------------{
+ny_kz       = time(timeframe.period, input.session('0700-0900', '', inline='ny', group='Killzones'), 'America/New_York') and showNy
+ldn_open_kz = time(timeframe.period, input.session('0700-1000', '', inline='lo', group='Killzones'), 'Europe/London')    and showLdno
+ldn_close_kz= time(timeframe.period, input.session('1500-1700', '', inline='lc', group='Killzones'), 'Europe/London')    and showLdnc
+asian_kz    = time(timeframe.period, input.session('1000-1400', '', inline='as', group='Killzones'), 'Asia/Tokyo')       and showAsia
+
+bgcolor(per ? ny_kz       ? nyCss   : na : na, editable=false)
+bgcolor(per ? ldn_open_kz ? ldnoCss : na : na, editable=false)
+bgcolor(per ? ldn_close_kz? ldncCss : na : na, editable=false)
+bgcolor(per ? asian_kz    ? asiaCss : na : na, editable=false)
+
+//-----------------------------------------------------------------------------}
+// 200 EMA (v4 custom)
+//-----------------------------------------------------------------------------{
+ema200 = ta.ema(close, 200)
+plot(showEMA ? ema200 : na, '200 EMA', color=cEMA, linewidth=1)
+
+//-----------------------------------------------------------------------------}
+// v4 Custom: OTE Zone + 3-Split Entry Levels + Premium/Discount
+//-----------------------------------------------------------------------------{
+// Get last swing high/low from zigzag
+var float last_sh = na
+var float last_sl = na
+
+if aZZ.d.size() >= 4
+    // Find most recent swing high and low
+    for i = 0 to math.min(aZZ.d.size()-1, 5)
+        if aZZ.d.get(i) == 1 and na(last_sh)
+            last_sh := aZZ.y.get(i)
+        if aZZ.d.get(i) == -1 and na(last_sl)
+            last_sl := aZZ.y.get(i)
+        if not na(last_sh) and not na(last_sl)
+            break
+
+if barstate.islast and not na(last_sh) and not na(last_sl) and last_sh > last_sl
+    rng = last_sh - last_sl
+    direction = MSS.dir
+
+    // ── OTE Zone ──
+    if showOTE
+        float ote_h = na
+        float ote_l = na
+        float e1_lev = na
+        float e2_lev = na
+        float e3_lev = na
+
+        if direction >= 0  // Bullish: OTE in discount
+            ote_h := last_sh - rng * 0.618
+            ote_l := last_sh - rng * 0.786
+            e1_lev := last_sh - rng * 0.618
+            e2_lev := last_sh - rng * 0.702
+            e3_lev := last_sh - rng * 0.786
+        else  // Bearish: OTE in premium
+            ote_l := last_sl + rng * 0.618
+            ote_h := last_sl + rng * 0.786
+            e1_lev := last_sl + rng * 0.618
+            e2_lev := last_sl + rng * 0.702
+            e3_lev := last_sl + rng * 0.786
+
+        // Delete old drawings
+        if not na(ote_box)
+            box.delete(ote_box)
+        if not na(e1_ln)
+            line.delete(e1_ln), line.delete(e2_ln), line.delete(e3_ln)
+            label.delete(e1_lb), label.delete(e2_lb), label.delete(e3_lb)
+
+        ote_box := box.new(n - 30, ote_h, n + 10, ote_l
+          , bgcolor=color.new(cOTE, 88), border_color=color.new(cOTE, 70))
+
+        if showSplit
+            e1_ln := line.new(n-30, e1_lev, n+10, e1_lev
+              , color=color.new(color.yellow, 25), style=line.style_solid, width=1)
+            e2_ln := line.new(n-30, e2_lev, n+10, e2_lev
+              , color=color.new(color.orange, 25), style=line.style_solid, width=1)
+            e3_ln := line.new(n-30, e3_lev, n+10, e3_lev
+              , color=color.new(color.orange, 25), style=line.style_solid, width=1)
+            e1_lb := label.new(n+11, e1_lev, text='E1 .618'
+              , style=label.style_label_left, size=size.tiny, color=color(na), textcolor=color.new(color.yellow, 25))
+            e2_lb := label.new(n+11, e2_lev, text='E2 .702'
+              , style=label.style_label_left, size=size.tiny, color=color(na), textcolor=color.new(color.orange, 25))
+            e3_lb := label.new(n+11, e3_lev, text='E3 .786'
+              , style=label.style_label_left, size=size.tiny, color=color(na), textcolor=color.new(color.orange, 25))
+
+        // Track confluence
+        conf_ote := close >= math.min(ote_h, ote_l) and close <= math.max(ote_h, ote_l)
+
+    // ── Premium / Discount ──
+    if showPD
+        eq_lev = last_sl + rng * 0.5
+        if not na(pd_prem_box)
+            box.delete(pd_prem_box), box.delete(pd_eq_box), box.delete(pd_disc_box)
+        pd_prem_box := box.new(n-60, last_sh, n+10, eq_lev + rng*0.01
+          , bgcolor=color.new(premium_css, 80), border_color=color(na))
+        pd_eq_box := box.new(n-60, eq_lev + rng*0.02, n+10, eq_lev - rng*0.02
+          , bgcolor=color.new(color.rgb(120,123,134), 80), border_color=color(na))
+        pd_disc_box := box.new(n-60, eq_lev - rng*0.01, n+10, last_sl
+          , bgcolor=color.new(discount_css, 80), border_color=color(na))
+
+//-----------------------------------------------------------------------------}
+// v4 Custom: CRT Targets (Daily candle range)
+//-----------------------------------------------------------------------------{
+[d1_high, d1_low, d1_close] = request.security(syminfo.tickerid, 'D', [high[1], low[1], close[1]], lookahead=barmerge.lookahead_on)
+// M15 Body Confirmation: 前M15確定足のopen/closeを取得（リペイントなし）
+[m15_open_1, m15_close_1] = request.security(syminfo.tickerid, '15', [open[1], close[1]], lookahead=barmerge.lookahead_off)
+
+if barstate.islast and showCRT and not na(last_sh) and not na(last_sl)
+    direction = MSS.dir
+    d1_range = d1_high - d1_low
+
+    float tp1_lev = na
+    float tp2_lev = na
+    float tp3_lev = na
+
+    if direction >= 0  // Bullish
+        // TP1 = nearest BSL (swing high above)
+        tp1_lev := last_sh
+        // TP2 = previous day high (CRT)
+        tp2_lev := d1_high
+        // TP3 = extension
+        tp3_lev := d1_high + d1_range * 0.618
+    else  // Bearish
+        tp1_lev := last_sl
+        tp2_lev := d1_low
+        tp3_lev := d1_low - d1_range * 0.618
+
+    // Delete old
+    if not na(crt_tp1_ln)
+        line.delete(crt_tp1_ln), line.delete(crt_tp2_ln), line.delete(crt_tp3_ln)
+        label.delete(crt_tp1_lb), label.delete(crt_tp2_lb), label.delete(crt_tp3_lb)
+
+    if not na(tp1_lev)
+        crt_tp1_ln := line.new(n-10, tp1_lev, n+20, tp1_lev, color=cTP1, style=line.style_dashed, width=2)
+        crt_tp2_ln := line.new(n-10, tp2_lev, n+20, tp2_lev, color=cTP2, style=line.style_dashed, width=1)
+        crt_tp3_ln := line.new(n-10, tp3_lev, n+20, tp3_lev, color=cTP3, style=line.style_dotted, width=1)
+        crt_tp1_lb := label.new(n+21, tp1_lev, text='TP1', style=label.style_label_left, size=size.tiny, color=color(na), textcolor=cTP1)
+        crt_tp2_lb := label.new(n+21, tp2_lev, text='TP2', style=label.style_label_left, size=size.tiny, color=color(na), textcolor=cTP2)
+        crt_tp3_lb := label.new(n+21, tp3_lev, text='TP3', style=label.style_label_left, size=size.tiny, color=color(na), textcolor=cTP3)
+
+//-----------------------------------------------------------------------------}
+// v4 Custom: Wick Rejection detection
+//-----------------------------------------------------------------------------{
+wick_bull = showWick and low < low[1] and close > open and (close - low) > body * 2
+wick_bear = showWick and high > high[1] and close < open and (high - close) > body * 2
+
+plotshape(per and wick_bull ? low : na, 'Wick Rejection Bull'
+  , style=shape.diamond, location=location.belowbar, color=color.new(#ff9800, 0), size=size.tiny)
+plotshape(per and wick_bear ? high : na, 'Wick Rejection Bear'
+  , style=shape.diamond, location=location.abovebar, color=color.new(#ff9800, 0), size=size.tiny)
+
+//-----------------------------------------------------------------------------}
+// v4 Custom: Confluence Score + Dashboard
+//-----------------------------------------------------------------------------{
+// Calculate confluence score
+conf_trend := MSS.dir
+
+// Check if price near EMA200
+ema_dist = math.abs(close - ema200)
+conf_ema := ema_dist < atr_v * 0.5
+
+// Check active FVGs near price
+conf_fvg := false
+if bFVG_UP.size() > 0
+    for i = 0 to math.min(2, bFVG_UP.size()-1)
+        if bFVG_UP.get(i).active
+            fvg_top = bFVG_UP.get(i).bx.get_top()
+            fvg_bot = bFVG_UP.get(i).bx.get_bottom()
+            if close >= fvg_bot and close <= fvg_top
+                conf_fvg := true
+if bFVG_DN.size() > 0
+    for i = 0 to math.min(2, bFVG_DN.size()-1)
+        if bFVG_DN.get(i).active
+            fvg_top = bFVG_DN.get(i).bx.get_top()
+            fvg_bot = bFVG_DN.get(i).bx.get_bottom()
+            if close >= fvg_bot and close <= fvg_top
+                conf_fvg := true
+
+// Check OBs
+conf_ob := false
+conf_ob_qual := 0.0
+if bullish_ob.size() > 0 and conf_trend >= 0
+    for i = 0 to math.min(showBull, bullish_ob.size())-1
+        ob_el = bullish_ob.get(i)
+        if not ob_el.breaker and close >= ob_el.btm and close <= ob_el.top
+            conf_ob := true
+if bearish_ob.size() > 0 and conf_trend <= 0
+    for i = 0 to math.min(showBear, bearish_ob.size())-1
+        ob_el = bearish_ob.get(i)
+        if not ob_el.breaker and close >= ob_el.btm and close <= ob_el.top
+            conf_ob := true
+
+// Wick rejection
+conf_wick := wick_bull or wick_bear
+
+// Liquidity sweep check
+conf_liq := false
+for i = 0 to math.min(1, b_liq_B.size()-1)
+    if b_liq_B.get(i).brokenBtm and not b_liq_B.get(i).broken
+        conf_liq := true
+for i = 0 to math.min(1, b_liq_S.size()-1)
+    if b_liq_S.get(i).brokenTop and not b_liq_S.get(i).broken
+        conf_liq := true
+
+// M15 body direction check (前M15足の方向がトレンドと一致するか)
+bool conf_m15 = showM15 and (conf_trend > 0 ? m15_close_1 > m15_open_1 : (conf_trend < 0 ? m15_close_1 < m15_open_1 : false))
+
+// Score calculation
+score = 0
+score += conf_ote  ? 2 : 0
+score += conf_ob   ? 2 : 0
+score += conf_fvg  ? 1 : 0
+score += conf_wick ? 1 : 0
+score += conf_liq  ? 1 : 0
+score += conf_ema  ? 1 : 0
+// M15 body confirmation bonus (replaces bos_count bonus)
+bos_count = MSS.l_bosBl.size() + MSS.l_bosBr.size()
+score += conf_m15 ? 1 : 0
+
+// Dashboard Table
+if showDash and barstate.islast
+    pos = switch dashPos
+        'Top Right'    => position.top_right
+        'Top Left'     => position.top_left
+        'Bottom Right' => position.bottom_right
+        => position.bottom_left
+
+    var table dash = table.new(pos, 3, 14
+      , bgcolor  = isDark ? #131722 : #ffffff
+      , border_color = isDark ? #2a2a4a : #e0e0e0
+      , border_width = 1
+      , frame_color = isDark ? #2a2a4a : #e0e0e0
+      , frame_width = 1)
+
+    // Header
+    table.cell(dash, 0, 0, 'ICT v4', text_color=#ffffff, bgcolor=#2962ff, text_size=size.small)
+    table.cell(dash, 1, 0, syminfo.ticker, text_color=#ffffff, bgcolor=#2962ff, text_size=size.small)
+    trend_str = conf_trend > 0 ? '▲' : conf_trend < 0 ? '▼' : '—'
+    trend_col = conf_trend > 0 ? #00e6a1 : conf_trend < 0 ? #e60400 : #b2b5be
+    table.cell(dash, 2, 0, trend_str, text_color=trend_col, bgcolor=#2962ff, text_size=size.small)
+
+    // Data rows
+    txt_col = isDark ? #e0e0e0 : #333333
+    chk = '✓'
+    nck = '✗'
+    dash_c = isDark ? #1e222d : #f8f8f8
+
+    // Row function helper via inline
+    table.cell(dash, 0, 1, 'Trend',  text_color=txt_col, text_size=size.tiny, text_halign=text.align_left, bgcolor=dash_c)
+    table.cell(dash, 1, 1, conf_trend > 0 ? 'Bullish' : conf_trend < 0 ? 'Bearish' : 'Flat', text_color=trend_col, text_size=size.tiny, bgcolor=dash_c)
+    table.cell(dash, 2, 1, str.tostring(bos_count), text_color=txt_col, text_size=size.tiny, bgcolor=dash_c)
+
+    table.cell(dash, 0, 2, 'OTE',    text_color=txt_col, text_size=size.tiny, text_halign=text.align_left, bgcolor=dash_c)
+    table.cell(dash, 1, 2, conf_ote ? chk : nck, text_color=conf_ote ? #00e6a1 : #e60400, text_size=size.tiny, bgcolor=dash_c)
+    table.cell(dash, 2, 2, '', bgcolor=dash_c)
+
+    table.cell(dash, 0, 3, 'OB',     text_color=txt_col, text_size=size.tiny, text_halign=text.align_left, bgcolor=dash_c)
+    table.cell(dash, 1, 3, conf_ob ? chk : nck, text_color=conf_ob ? #00e6a1 : #e60400, text_size=size.tiny, bgcolor=dash_c)
+    table.cell(dash, 2, 3, '', bgcolor=dash_c)
+
+    table.cell(dash, 0, 4, 'FVG',    text_color=txt_col, text_size=size.tiny, text_halign=text.align_left, bgcolor=dash_c)
+    table.cell(dash, 1, 4, conf_fvg ? chk : nck, text_color=conf_fvg ? #00e6a1 : #e60400, text_size=size.tiny, bgcolor=dash_c)
+    table.cell(dash, 2, 4, '', bgcolor=dash_c)
+
+    table.cell(dash, 0, 5, 'Wick',   text_color=txt_col, text_size=size.tiny, text_halign=text.align_left, bgcolor=dash_c)
+    table.cell(dash, 1, 5, conf_wick ? chk : nck, text_color=conf_wick ? #00e6a1 : #e60400, text_size=size.tiny, bgcolor=dash_c)
+    table.cell(dash, 2, 5, '', bgcolor=dash_c)
+
+    table.cell(dash, 0, 6, 'LiqSwp', text_color=txt_col, text_size=size.tiny, text_halign=text.align_left, bgcolor=dash_c)
+    table.cell(dash, 1, 6, conf_liq ? chk : nck, text_color=conf_liq ? #00e6a1 : #e60400, text_size=size.tiny, bgcolor=dash_c)
+    table.cell(dash, 2, 6, '', bgcolor=dash_c)
+
+    table.cell(dash, 0, 7, 'EMA200', text_color=txt_col, text_size=size.tiny, text_halign=text.align_left, bgcolor=dash_c)
+    table.cell(dash, 1, 7, conf_ema ? chk : nck, text_color=conf_ema ? #00e6a1 : #e60400, text_size=size.tiny, bgcolor=dash_c)
+    table.cell(dash, 2, 7, '', bgcolor=dash_c)
+
+    table.cell(dash, 0, 8, 'M15',    text_color=txt_col, text_size=size.tiny, text_halign=text.align_left, bgcolor=dash_c)
+    table.cell(dash, 1, 8, conf_m15 ? chk : nck, text_color=conf_m15 ? #00e6a1 : #e60400, text_size=size.tiny, bgcolor=dash_c)
+    table.cell(dash, 2, 8, '', bgcolor=dash_c)
+
+    // Score row (row 9)
+    score_col = score >= 7 ? #00e6a1 : score >= 5 ? #ffd700 : score >= 3 ? #ff9800 : #e60400
+    min_rr = score >= 7 ? '2.0' : score >= 5 ? '3.0' : score >= 3 ? '4.0' : '5.0+'
+    table.cell(dash, 0, 9, 'Score',  text_color=#ffffff, text_size=size.small, bgcolor=score_col, text_halign=text.align_left)
+    table.cell(dash, 1, 9, str.tostring(score) + '/9', text_color=#ffffff, text_size=size.small, bgcolor=score_col)
+    table.cell(dash, 2, 9, 'RR:' + min_rr, text_color=#ffffff, text_size=size.small, bgcolor=score_col)
+
+    // CRT TP rows (rows 10-11)
+    if showCRT
+        table.cell(dash, 0, 10, 'TP1', text_color=cTP1, text_size=size.tiny, text_halign=text.align_left, bgcolor=dash_c)
+        table.cell(dash, 1, 10, not na(last_sh) ? str.tostring(MSS.dir >= 0 ? last_sh : last_sl, format.mintick) : '—', text_color=cTP1, text_size=size.tiny, bgcolor=dash_c)
+        table.cell(dash, 2, 10, '', bgcolor=dash_c)
+        table.cell(dash, 0, 11, 'TP2', text_color=cTP2, text_size=size.tiny, text_halign=text.align_left, bgcolor=dash_c)
+        table.cell(dash, 1, 11, str.tostring(d1_high, format.mintick), text_color=cTP2, text_size=size.tiny, bgcolor=dash_c)
+        table.cell(dash, 2, 11, '', bgcolor=dash_c)
+
+//-----------------------------------------------------------------------------}
+// v4 Custom: Historical Signal Detection (recomputes OTE per bar for entry history)
+//-----------------------------------------------------------------------------{
+// conf_ote above is only set inside `barstate.islast`, so we need a per-bar variant
+// for the entry history to detect past signals
+bool hist_in_ote = false
+if not na(last_sh) and not na(last_sl) and last_sh > last_sl
+    float h_rng = last_sh - last_sl
+    if MSS.dir >= 0
+        float h_oh = last_sh - h_rng * 0.618
+        float h_ol = last_sh - h_rng * 0.786
+        hist_in_ote := close >= math.min(h_oh, h_ol) and close <= math.max(h_oh, h_ol)
+    else
+        float h_ol = last_sl + h_rng * 0.618
+        float h_oh = last_sl + h_rng * 0.786
+        hist_in_ote := close >= math.min(h_oh, h_ol) and close <= math.max(h_oh, h_ol)
+
+// Historical score (uses per-bar conf_ob, conf_fvg, conf_ema, conf_liq, conf_wick)
+// Matches the weights used in the main `score` calculation above
+int hist_score = 0
+hist_score += hist_in_ote ? 2 : 0
+hist_score += conf_ob     ? 2 : 0
+hist_score += conf_fvg    ? 1 : 0
+hist_score += conf_wick   ? 1 : 0
+hist_score += conf_liq    ? 1 : 0
+hist_score += conf_ema    ? 1 : 0
+hist_score += conf_m15    ? 1 : 0
+
+// Entry history scans ALL bars (not gated by `per` 500-bar Present window).
+// Execution logic (conditions) is IDENTICAL to before — only the bar-range filter is lifted.
+// maxHist caps how many entries are kept (oldest are trimmed).
+// Core ICT entry: OTE + confluence score threshold (strict path)
+bool h_buy_ote   = MSS.dir > 0 and hist_in_ote and hist_score >= histMinScore
+bool h_sell_ote  = MSS.dir < 0 and hist_in_ote and hist_score >= histMinScore
+// Fallback: MSS direction flip — guarantees at least one entry per structural shift
+int  mss_now      = MSS.dir
+bool mss_flip_up  = mss_now ==  1 and nz(mss_now[1], 0) !=  1
+bool mss_flip_dn  = mss_now == -1 and nz(mss_now[1], 0) != -1
+bool h_buy_sig  = (h_buy_ote  or mss_flip_up)
+bool h_sell_sig = (h_sell_ote or mss_flip_dn)
+
+// Edge detection: only fire on the bar where signal first becomes true (not repeatedly)
+bool h_buy_fire  = h_buy_sig  and not h_buy_sig[1]
+bool h_sell_fire = h_sell_sig and not h_sell_sig[1]
+
+//-----------------------------------------------------------------------------}
+// v4 Custom: Entry History Tracking
+//-----------------------------------------------------------------------------{
+if showHist and (h_buy_fire or h_sell_fire) and not na(atr_v)
+    bool e_long = h_buy_fire
+    float e_ent = close
+    float e_sl  = e_long ? math.min(low, low[1], low[2]) - atr_v * slBuffATR * _sl_scale : math.max(high, high[1], high[2]) + atr_v * slBuffATR * _sl_scale
+    float e_risk = math.abs(e_ent - e_sl)
+    float e_tp1  = e_long ? e_ent + e_risk * rr_tp1 : e_ent - e_risk * rr_tp1
+    float e_tp2  = e_long ? e_ent + e_risk * rr_tp2 : e_ent - e_risk * rr_tp2
+    float e_tp3  = e_long ? e_ent + e_risk * rr_tp3 : e_ent - e_risk * rr_tp3
+
+    // Light-gray trade box wrapper: spans entry→close, top=max(SL,TP3), bottom=min(SL,TP3)
+    float bx_top = math.max(math.max(e_sl, e_tp3), math.max(e_ent, e_tp1))
+    float bx_bot = math.min(math.min(e_sl, e_tp3), math.min(e_ent, e_tp1))
+    box bx_trade = box.new(n, bx_top, n + 5, bx_bot, bgcolor=color.new(#787b86, 88), border_color=color.new(#787b86, 60), border_width=1, border_style=line.style_dotted)
+
+    line  ln_ent = line.new(n, e_ent, n + 15, e_ent, color=cHistEnt, style=line.style_solid,  width=2)
+    line  ln_sl  = line.new(n, e_sl,  n + 15, e_sl,  color=cHistSL,  style=line.style_dashed, width=1)
+    line  ln_t1  = line.new(n, e_tp1, n + 15, e_tp1, color=color.new(cHistTP, 20), style=line.style_dotted, width=1)
+    line  ln_t2  = line.new(n, e_tp2, n + 15, e_tp2, color=color.new(cHistTP, 10), style=line.style_dotted, width=1)
+    line  ln_t3  = line.new(n, e_tp3, n + 15, e_tp3, color=color.new(cHistTP, 0),  style=line.style_dotted, width=1)
+
+    string ent_txt = (e_long ? '▲ LONG @ ' : '▼ SHORT @ ') + str.tostring(e_ent, format.mintick)
+    label lb_ent = label.new(n + 16, e_ent, text=ent_txt,                          style=label.style_label_left, size=size.tiny, color=color(na), textcolor=cHistEnt)
+    label lb_sl  = label.new(n + 16, e_sl,  text='SL '  + str.tostring(e_sl,  format.mintick), style=label.style_label_left, size=size.tiny, color=color(na), textcolor=cHistSL)
+    label lb_t1  = label.new(n + 16, e_tp1, text='TP1 ' + str.tostring(e_tp1, format.mintick), style=label.style_label_left, size=size.tiny, color=color(na), textcolor=cHistTP)
+    label lb_t2  = label.new(n + 16, e_tp2, text='TP2 ' + str.tostring(e_tp2, format.mintick), style=label.style_label_left, size=size.tiny, color=color(na), textcolor=cHistTP)
+    label lb_t3  = label.new(n + 16, e_tp3, text='TP3 ' + str.tostring(e_tp3, format.mintick), style=label.style_label_left, size=size.tiny, color=color(na), textcolor=cHistTP)
+
+    entry_rec new_rec = entry_rec.new(n, e_ent, e_sl, e_tp1, e_tp2, e_tp3, e_long, 0, na, ln_ent, ln_sl, ln_t1, ln_t2, ln_t3, lb_ent, lb_sl, lb_t1, lb_t2, lb_t3, bx_trade)
+    a_entries.unshift(new_rec)
+
+    // Trim oldest entries
+    while a_entries.size() > maxHist
+        entry_rec rmv = a_entries.pop()
+        line.delete(rmv.ent_ln),  line.delete(rmv.sl_ln)
+        line.delete(rmv.tp1_ln),  line.delete(rmv.tp2_ln),  line.delete(rmv.tp3_ln)
+        label.delete(rmv.ent_lb), label.delete(rmv.sl_lb)
+        label.delete(rmv.tp1_lb), label.delete(rmv.tp2_lb), label.delete(rmv.tp3_lb)
+        box.delete(rmv.trade_bx)
+
+// Update OPEN entries: extend lines, detect TP/SL hits
+if showHist and a_entries.size() > 0
+    for i = 0 to a_entries.size() - 1
+        entry_rec e = a_entries.get(i)
+        if e.status == 0  // Open
+            // Extend lines + trade box to current bar
+            line.set_x2(e.ent_ln,  n + 5)
+            line.set_x2(e.sl_ln,   n + 5)
+            line.set_x2(e.tp1_ln,  n + 5)
+            line.set_x2(e.tp2_ln,  n + 5)
+            line.set_x2(e.tp3_ln,  n + 5)
+            box.set_right(e.trade_bx, n)
+            label.set_x(e.ent_lb,  n + 6)
+            label.set_x(e.sl_lb,   n + 6)
+            label.set_x(e.tp1_lb,  n + 6)
+            label.set_x(e.tp2_lb,  n + 6)
+            label.set_x(e.tp3_lb,  n + 6)
+
+            // Hit detection
+            if e.is_long
+                if low <= e.sl_px
+                    e.status := 4
+                    e.close_bar := n
+                    box.set_right(e.trade_bx, n)
+                    box.set_bgcolor(e.trade_bx, color.new(#f23645, 90))
+                    label.set_text(e.ent_lb, '✗ SL @ ' + str.tostring(e.sl_px, format.mintick))
+                    label.set_textcolor(e.ent_lb, cHistSL)
+                else if high >= e.tp3_px
+                    e.status := 3
+                    e.close_bar := n
+                    box.set_right(e.trade_bx, n)
+                    box.set_bgcolor(e.trade_bx, color.new(#089981, 90))
+                    label.set_text(e.ent_lb, '✓ TP3 @ ' + str.tostring(e.tp3_px, format.mintick))
+                    label.set_textcolor(e.ent_lb, cHistTP)
+                else if high >= e.tp2_px
+                    if e.status < 2
+                        e.status := 2
+                        label.set_text(e.tp2_lb, '✓ TP2 hit ' + str.tostring(e.tp2_px, format.mintick))
+                else if high >= e.tp1_px
+                    if e.status < 1
+                        e.status := 1
+                        label.set_text(e.tp1_lb, '✓ TP1 hit ' + str.tostring(e.tp1_px, format.mintick))
+            else
+                if high >= e.sl_px
+                    e.status := 4
+                    e.close_bar := n
+                    box.set_right(e.trade_bx, n)
+                    box.set_bgcolor(e.trade_bx, color.new(#f23645, 90))
+                    label.set_text(e.ent_lb, '✗ SL @ ' + str.tostring(e.sl_px, format.mintick))
+                    label.set_textcolor(e.ent_lb, cHistSL)
+                else if low <= e.tp3_px
+                    e.status := 3
+                    e.close_bar := n
+                    box.set_right(e.trade_bx, n)
+                    box.set_bgcolor(e.trade_bx, color.new(#089981, 90))
+                    label.set_text(e.ent_lb, '✓ TP3 @ ' + str.tostring(e.tp3_px, format.mintick))
+                    label.set_textcolor(e.ent_lb, cHistTP)
+                else if low <= e.tp2_px
+                    if e.status < 2
+                        e.status := 2
+                        label.set_text(e.tp2_lb, '✓ TP2 hit ' + str.tostring(e.tp2_px, format.mintick))
+                else if low <= e.tp1_px
+                    if e.status < 1
+                        e.status := 1
+                        label.set_text(e.tp1_lb, '✓ TP1 hit ' + str.tostring(e.tp1_px, format.mintick))
+
+//-----------------------------------------------------------------------------}
+// v4 Custom: Trade Stats Panel (trade count + P&L in visible period)
+//-----------------------------------------------------------------------------{
+var table stats_tbl = na
+if showStats and barstate.islast
+    if not na(stats_tbl)
+        table.delete(stats_tbl)
+
+    string tpos = statsPos
+    var_ts = tpos == 'Top Right'    ? position.top_right
+         : tpos == 'Top Left'       ? position.top_left
+         : tpos == 'Bottom Left'    ? position.bottom_left
+         : position.bottom_right
+    stats_tbl := table.new(var_ts, 2, 8, bgcolor=color.new(#1e222d, 10), border_color=color.new(#363a45, 0), border_width=1, frame_color=color.new(#363a45, 0), frame_width=1)
+
+    // Compute stats over a_entries[]
+    int  tot_cnt   = 0
+    int  open_cnt  = 0
+    int  win_cnt   = 0  // TP1/TP2/TP3 hits
+    int  loss_cnt  = 0  // SL hits
+    int  tp3_cnt   = 0
+    int  tp2_cnt   = 0
+    int  tp1_cnt   = 0
+    float net_pts  = 0.0
+
+    // Visible range bounds (bar_index coords)
+    int vis_left  = chart.left_visible_bar_time  > 0 ? chart.left_visible_bar_time  : 0
+    int vis_right = chart.right_visible_bar_time > 0 ? chart.right_visible_bar_time : 0
+
+    if a_entries.size() > 0
+        for i = 0 to a_entries.size() - 1
+            entry_rec e = a_entries.get(i)
+            // Scope filter: Visible Range uses time of entry bar
+            bool in_scope = true
+            if statsScope == 'Visible Range' and vis_left > 0 and vis_right > 0
+                int ent_t = time[math.max(0, n - e.ent_bar)]
+                in_scope := ent_t >= vis_left and ent_t <= vis_right
+            if in_scope
+                tot_cnt += 1
+                if e.status == 0
+                    open_cnt += 1
+                    // Unrealized P&L for open: close vs entry
+                    float unreal = e.is_long ? (close - e.ent_px) : (e.ent_px - close)
+                    net_pts += unreal
+                else if e.status == 4
+                    loss_cnt += 1
+                    net_pts += e.is_long ? (e.sl_px - e.ent_px) : (e.ent_px - e.sl_px)
+                else
+                    win_cnt += 1
+                    if e.status == 3
+                        tp3_cnt += 1
+                        net_pts += e.is_long ? (e.tp3_px - e.ent_px) : (e.ent_px - e.tp3_px)
+                    else if e.status == 2
+                        tp2_cnt += 1
+                        net_pts += e.is_long ? (e.tp2_px - e.ent_px) : (e.ent_px - e.tp2_px)
+                    else if e.status == 1
+                        tp1_cnt += 1
+                        net_pts += e.is_long ? (e.tp1_px - e.ent_px) : (e.ent_px - e.tp1_px)
+
+    int closed_cnt = win_cnt + loss_cnt
+    float win_rate = closed_cnt > 0 ? (win_cnt * 100.0) / closed_cnt : 0.0
+    color pl_col  = net_pts > 0 ? #00e6a1 : net_pts < 0 ? #e60400 : #b2b5be
+    color stat_bg = color.new(#1e222d, 10)
+
+    table.cell(stats_tbl, 0, 0, '📊 TRADE STATS',  text_color=#ffffff, text_size=size.small, bgcolor=color.new(#363a45, 0), text_halign=text.align_left)
+    table.cell(stats_tbl, 1, 0, statsScope == 'Visible Range' ? '(Visible)' : '(All)', text_color=#b2b5be, text_size=size.tiny, bgcolor=color.new(#363a45, 0))
+
+    table.cell(stats_tbl, 0, 1, 'Trades',  text_color=#b2b5be, text_size=size.tiny, bgcolor=stat_bg, text_halign=text.align_left)
+    table.cell(stats_tbl, 1, 1, str.tostring(tot_cnt), text_color=#ffffff, text_size=size.tiny, bgcolor=stat_bg)
+
+    table.cell(stats_tbl, 0, 2, 'Open',    text_color=#b2b5be, text_size=size.tiny, bgcolor=stat_bg, text_halign=text.align_left)
+    table.cell(stats_tbl, 1, 2, str.tostring(open_cnt), text_color=#ffd700, text_size=size.tiny, bgcolor=stat_bg)
+
+    table.cell(stats_tbl, 0, 3, 'Wins',    text_color=#b2b5be, text_size=size.tiny, bgcolor=stat_bg, text_halign=text.align_left)
+    table.cell(stats_tbl, 1, 3, str.tostring(win_cnt) + ' (T1:' + str.tostring(tp1_cnt) + ' T2:' + str.tostring(tp2_cnt) + ' T3:' + str.tostring(tp3_cnt) + ')', text_color=#00e6a1, text_size=size.tiny, bgcolor=stat_bg)
+
+    table.cell(stats_tbl, 0, 4, 'Losses',  text_color=#b2b5be, text_size=size.tiny, bgcolor=stat_bg, text_halign=text.align_left)
+    table.cell(stats_tbl, 1, 4, str.tostring(loss_cnt), text_color=#e60400, text_size=size.tiny, bgcolor=stat_bg)
+
+    table.cell(stats_tbl, 0, 5, 'Win Rate',text_color=#b2b5be, text_size=size.tiny, bgcolor=stat_bg, text_halign=text.align_left)
+    table.cell(stats_tbl, 1, 5, str.tostring(win_rate, '#.#') + '%', text_color=#ffffff, text_size=size.tiny, bgcolor=stat_bg)
+
+    table.cell(stats_tbl, 0, 6, 'Net P&L', text_color=#b2b5be, text_size=size.small, bgcolor=stat_bg, text_halign=text.align_left)
+    table.cell(stats_tbl, 1, 6, (net_pts >= 0 ? '+' : '') + str.tostring(net_pts, format.mintick) + ' pts', text_color=pl_col, text_size=size.small, bgcolor=stat_bg)
+
+    table.cell(stats_tbl, 0, 7, 'Avg/Trade', text_color=#b2b5be, text_size=size.tiny, bgcolor=stat_bg, text_halign=text.align_left)
+    float avg_trade = tot_cnt > 0 ? net_pts / tot_cnt : 0.0
+    table.cell(stats_tbl, 1, 7, (avg_trade >= 0 ? '+' : '') + str.tostring(avg_trade, format.mintick), text_color=pl_col, text_size=size.tiny, bgcolor=stat_bg)
+
+//-----------------------------------------------------------------------------}
+// Entry Signal Alerts
+//-----------------------------------------------------------------------------{
+buy_signal  = conf_trend > 0 and conf_ote and score >= 5 and per
+sell_signal = conf_trend < 0 and conf_ote and score >= 5 and per
+
+plotshape(buy_signal  ? low  : na, 'BUY Signal',  style=shape.labelup,   location=location.belowbar, color=#00e6a1, size=size.small, text='BUY', textcolor=color.white)
+plotshape(sell_signal ? high : na, 'SELL Signal', style=shape.labeldown, location=location.abovebar, color=#e60400, size=size.small, text='SELL', textcolor=color.white)
+
+alertcondition(buy_signal,  title='ICT v4 BUY',  message='ICT v4 BUY Signal | {{ticker}} | {{interval}} | Price: {{close}} | Time: {{time}}')
+alertcondition(sell_signal, title='ICT v4 SELL', message='ICT v4 SELL Signal | {{ticker}} | {{interval}} | Price: {{close}} | Time: {{time}}')
+
+// ── Webhook-ready JSON alert (edge-triggered: fires only on signal transition) ──
+buy_signal_edge  = buy_signal  and not buy_signal[1]
+sell_signal_edge = sell_signal and not sell_signal[1]
+if buy_signal_edge
+    alert('{"signal":"BUY","ticker":"'  + syminfo.ticker + '","tf":"' + timeframe.period + '","price":' + str.tostring(close, format.mintick) + ',"score":' + str.tostring(score) + ',"ts":' + str.tostring(timenow) + '}', alert.freq_once_per_bar_close)
+if sell_signal_edge
+    alert('{"signal":"SELL","ticker":"' + syminfo.ticker + '","tf":"' + timeframe.period + '","price":' + str.tostring(close, format.mintick) + ',"score":' + str.tostring(score) + ',"ts":' + str.tostring(timenow) + '}', alert.freq_once_per_bar_close)
+
+//-----------------------------------------------------------------------------}
