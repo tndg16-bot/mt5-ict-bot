@@ -1,0 +1,154 @@
+// ICT v4-weinkya MTF Strategy (H4 structure + H1 execution)
+// CC BY-NC-SA 4.0 | Based on ICT v4-weinkya logic
+// Architecture: H4 MSS/OTE (environment) + H1 FVG/OB/Wick (execution)
+// v2: +M5 MSS filter(P0), +Dynamic RR(P1), +FVG ATR filter(P3), +Sharp cooldown(P5)
+
+//@version=5
+strategy("ICT v4-weinkya MTF v2", "ICTv4-MTF2",
+  overlay=true, initial_capital=10000,
+  default_qty_type=strategy.percent_of_equity, default_qty_value=1,
+  commission_type=strategy.commission.percent, commission_value=0.07,
+  slippage=2, pyramiding=0, max_bars_back=500)
+
+// ── Inputs ──
+i_htf        = input.timeframe('240', 'HTF Timeframe')
+i_len        = input.int(5,    'HTF Swing Length',  minval=3, maxval=10)
+slBuff       = input.float(0.5,'SL Buffer ATR',     minval=0.1, step=0.1)
+rr_exit      = input.float(3.0,'Base Exit RR',      minval=0.5, step=0.5)
+minSc        = input.int(4,    'Min Score 1-7',     minval=1, maxval=7)
+fvg_atr_min  = input.float(1.0,'FVG ATR Min Ratio', minval=0.0, step=0.1)
+sharp_mult   = input.float(3.0,'Sharp CD ATR Mult', minval=1.0, step=0.5)
+sharp_bars   = input.int(10,   'Sharp CD Lookback', minval=3, maxval=30)
+
+// ── BTC/ETH auto-scale (wider SL for volatile assets) ──
+_isBTC  = str.contains(syminfo.ticker, 'BTC') or str.contains(syminfo.ticker, 'XBT')
+_slScl  = _isBTC ? 4.0 : 1.0
+
+// ── Current TF indicators ──
+atr_v   = ta.atr(14)
+ema200  = ta.ema(close, 200)
+
+// ── HTF (H4) pivots → MSS direction ──
+h4_ph = request.security(syminfo.tickerid, i_htf, ta.pivothigh(high, i_len, i_len), lookahead=barmerge.lookahead_off)
+h4_pl = request.security(syminfo.tickerid, i_htf, ta.pivotlow(low,  i_len, i_len), lookahead=barmerge.lookahead_off)
+h4_c  = request.security(syminfo.tickerid, i_htf, close[1], lookahead=barmerge.lookahead_off)
+
+var float sw_h    = na
+var float sw_l    = na
+var int   mss_dir = 0
+
+if not na(h4_ph)
+    sw_h := h4_ph
+if not na(h4_pl)
+    sw_l := h4_pl
+
+if not na(sw_h) and h4_c > sw_h and mss_dir <= 0
+    mss_dir := 1
+if not na(sw_l) and h4_c < sw_l and mss_dir >= 0
+    mss_dir := -1
+
+// ── OTE Zone (H4 swings, 0.618–0.786 Fib retracement) ──
+bool in_ote = false
+if not na(sw_h) and not na(sw_l) and sw_h > sw_l
+    rng = sw_h - sw_l
+    if mss_dir > 0
+        ote_hi = sw_h - rng * 0.618
+        ote_lo = sw_h - rng * 0.786
+        in_ote := close >= ote_lo and close <= ote_hi
+    else if mss_dir < 0
+        ote_lo = sw_l + rng * 0.618
+        ote_hi = sw_l + rng * 0.786
+        in_ote := close >= ote_lo and close <= ote_hi
+
+// ── M5 MSS filter (P0): pullback complete signal ──
+// Detects M5 swing break → confirms H4 pullback is done
+m5_ph = request.security(syminfo.tickerid, '5', ta.pivothigh(high, 3, 3), lookahead=barmerge.lookahead_off)
+m5_pl = request.security(syminfo.tickerid, '5', ta.pivotlow(low,  3, 3),  lookahead=barmerge.lookahead_off)
+m5_c  = request.security(syminfo.tickerid, '5', close[1], lookahead=barmerge.lookahead_off)
+
+var float m5_sw_h = na
+var float m5_sw_l = na
+
+if not na(m5_ph)
+    m5_sw_h := m5_ph
+if not na(m5_pl)
+    m5_sw_l := m5_pl
+
+// M5 MSS: M5 close breaks prior swing level = pullback complete
+m5_bull = not na(m5_sw_h) and m5_c > m5_sw_h
+m5_bear = not na(m5_sw_l) and m5_c < m5_sw_l
+conf_m5 = (m5_bull and mss_dir > 0) or (m5_bear and mss_dir < 0)
+
+// ── Sharp move cooldown (P5): block entries after spike ──
+// If recent bars' total range > ATR × mult → skip (dead-cat bounce prevention)
+sharp_hi  = ta.highest(high, sharp_bars)
+sharp_lo  = ta.lowest(low,  sharp_bars)
+conf_no_sharp = (sharp_hi - sharp_lo) <= atr_v * sharp_mult
+
+// ── H1 execution confirmations ──
+body    = math.abs(close - open)
+meanBd  = ta.sma(body, 5)
+
+// FVG ATR filter (P3): impulse candle must be strong relative to ATR
+isImpUp = body > meanBd and body > atr_v * fvg_atr_min and close > open
+isImpDn = body > meanBd and body > atr_v * fvg_atr_min and close < open
+
+// FVG (Fair Value Gap)
+fvg_up   = isImpUp[1] and low > high[2]
+fvg_dn   = isImpDn[1] and high < low[2]
+conf_fvg = (fvg_up and mss_dir > 0) or (fvg_dn and mss_dir < 0)
+
+// Wick Rejection
+wick_b    = low < low[1] and close > open and (close - low) > body * 2
+wick_s    = high > high[1] and close < open and (high - close) > body * 2
+conf_wick = (wick_b and mss_dir > 0) or (wick_s and mss_dir < 0)
+
+// Order Block
+ob_bull   = close[1] < open[1] and close > open[1]
+ob_bear   = close[1] > open[1] and close < open[1]
+conf_ob   = (ob_bull and mss_dir > 0) or (ob_bear and mss_dir < 0)
+
+// ── EMA200 trend direction filter ──
+ema_bull = close > ema200
+ema_bear = close < ema200
+
+// ── Confluence Score (max 7) ──
+// OTE×2, FVG×1, Wick×1, OB×1, EMA×1, M5×1
+sc  = 0
+sc += in_ote    ? 2 : 0
+sc += conf_fvg  ? 1 : 0
+sc += conf_wick ? 1 : 0
+sc += conf_ob   ? 1 : 0
+sc += (mss_dir > 0 ? ema_bull : ema_bear) ? 1 : 0
+sc += conf_m5   ? 1 : 0
+
+// ── Dynamic RR (P1): higher score → lower RR required, lower score → higher RR ──
+// Mirrors Python score_to_min_rr(): 7+=2.0, 5-6=base, 3-4=base+1, 0-2=base+2
+eff_rr = sc >= 7 ? math.max(rr_exit - 1.0, 2.0) :
+         sc >= 5 ? rr_exit :
+         sc >= 3 ? rr_exit + 1.0 :
+                   rr_exit + 2.0
+
+// ── Entry Signals (EMA direction + score + sharp cooldown) ──
+buy_cond  = mss_dir > 0 and in_ote and ema_bull and sc >= minSc and conf_no_sharp
+sell_cond = mss_dir < 0 and in_ote and ema_bear and sc >= minSc and conf_no_sharp
+buy_edge  = buy_cond  and not buy_cond[1]
+sell_edge = sell_cond and not sell_cond[1]
+
+// ── Orders ──
+if buy_edge and strategy.position_size == 0
+    sl_px   = math.min(low, low[1], low[2]) - atr_v * slBuff * _slScl
+    risk_px = math.abs(close - sl_px)
+    strategy.entry('L', strategy.long,  comment='BUY sc=' + str.tostring(sc) + ' rr=' + str.tostring(eff_rr, '#.#'))
+    strategy.exit ('LX','L', stop=sl_px, limit=close + risk_px * eff_rr)
+
+if sell_edge and strategy.position_size == 0
+    sl_px   = math.max(high, high[1], high[2]) + atr_v * slBuff * _slScl
+    risk_px = math.abs(sl_px - close)
+    strategy.entry('S', strategy.short, comment='SELL sc=' + str.tostring(sc) + ' rr=' + str.tostring(eff_rr, '#.#'))
+    strategy.exit ('SX','S', stop=sl_px, limit=close - risk_px * eff_rr)
+
+// ── Visuals ──
+plotshape(buy_edge  ? low  : na, 'BUY',  shape.labelup,   location.belowbar, #00e6a1, size=size.small, text='B', textcolor=color.white)
+plotshape(sell_edge ? high : na, 'SELL', shape.labeldown, location.abovebar, #e60400, size=size.small, text='S', textcolor=color.white)
+plot(ema200, '200 EMA', color=color.new(#b2b5be, 50))

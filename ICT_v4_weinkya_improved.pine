@@ -1,0 +1,103 @@
+// ICT v4-weinkya Improved Strategy (single-TF, EMA filter + OB added)
+// CC BY-NC-SA 4.0
+// Changes from v1: rr_exit=3.0, minSc=4, EMA trend filter, OB score, max_bars_back=2500
+
+//@version=5
+strategy("ICT v4-weinkya BTC Improved", "ICTv4-IMP",
+  overlay=true, initial_capital=10000,
+  default_qty_type=strategy.percent_of_equity, default_qty_value=1,
+  commission_type=strategy.commission.percent, commission_value=0.07,
+  slippage=2, pyramiding=0, max_bars_back=2500,
+  max_lines_count=50, max_boxes_count=50, max_labels_count=50)
+
+i_len   = input.int(5,    'Swing Length',  minval=3, maxval=10)
+slBuff  = input.float(0.5,'SL Buffer ATR', minval=0.1, step=0.1)
+rr_exit = input.float(3.0,'Exit RR',       minval=0.5, step=0.1)
+minSc   = input.int(4,    'Min Score 1-7', minval=1, maxval=7)
+
+_isBTC  = str.contains(syminfo.ticker, 'BTC') or str.contains(syminfo.ticker, 'XBT')
+_slScl  = _isBTC ? 4.0 : 1.0
+
+atr_v   = ta.atr(14)
+ema200  = ta.ema(close, 200)
+
+var float sw_h    = na
+var float sw_l    = na
+var int   mss_dir = 0
+
+ph = ta.pivothigh(high, i_len, i_len)
+pl = ta.pivotlow (low,  i_len, i_len)
+
+if not na(ph)
+    sw_h := high[i_len]
+if not na(pl)
+    sw_l := low[i_len]
+
+if not na(sw_h) and close > sw_h and mss_dir <= 0
+    mss_dir := 1
+if not na(sw_l) and close < sw_l and mss_dir >= 0
+    mss_dir := -1
+
+bool in_ote = false
+if not na(sw_h) and not na(sw_l) and sw_h > sw_l
+    rng = sw_h - sw_l
+    if mss_dir > 0
+        ote_hi = sw_h - rng * 0.618
+        ote_lo = sw_h - rng * 0.786
+        in_ote := close >= ote_lo and close <= ote_hi
+    else if mss_dir < 0
+        ote_lo = sw_l + rng * 0.618
+        ote_hi = sw_l + rng * 0.786
+        in_ote := close >= ote_lo and close <= ote_hi
+
+body    = math.abs(close - open)
+meanBd  = ta.sma(body, 5)
+isImpUp = body > meanBd and (high - math.max(close,open)) < body*0.36 and (math.min(close,open) - low) < body*0.36 and close > open
+isImpDn = body > meanBd and (high - math.max(close,open)) < body*0.36 and (math.min(close,open) - low) < body*0.36 and close < open
+fvg_up  = isImpUp[1] and low > high[2]
+fvg_dn  = isImpDn[1] and high < low[2]
+conf_fvg = (fvg_up and mss_dir > 0) or (fvg_dn and mss_dir < 0)
+
+wick_b    = low < low[1] and close > open and (close - low) > body * 2
+wick_s    = high > high[1] and close < open and (high - close) > body * 2
+conf_wick = (wick_b and mss_dir > 0) or (wick_s and mss_dir < 0)
+
+conf_ema = math.abs(close - ema200) < atr_v * 2.0
+ema_bull = close > ema200
+ema_bear = close < ema200
+
+[m15o, m15c] = request.security(syminfo.tickerid, '15', [open[1], close[1]], lookahead=barmerge.lookahead_off)
+conf_m15 = mss_dir > 0 ? m15c > m15o : (mss_dir < 0 ? m15c < m15o : false)
+
+ob_bull  = close[1] < open[1] and close > open[1]
+ob_bear  = close[1] > open[1] and close < open[1]
+conf_ob  = (ob_bull and mss_dir > 0) or (ob_bear and mss_dir < 0)
+
+sc  = 0
+sc += in_ote    ? 2 : 0
+sc += conf_fvg  ? 1 : 0
+sc += conf_wick ? 1 : 0
+sc += conf_ema  ? 1 : 0
+sc += conf_m15  ? 1 : 0
+sc += conf_ob   ? 1 : 0
+
+buy_cond  = mss_dir > 0 and in_ote and sc >= minSc and ema_bull
+sell_cond = mss_dir < 0 and in_ote and sc >= minSc and ema_bear
+buy_edge  = buy_cond  and not buy_cond[1]
+sell_edge = sell_cond and not sell_cond[1]
+
+if buy_edge and strategy.position_size == 0
+    sl_px   = math.min(low, low[1], low[2]) - atr_v * slBuff * _slScl
+    risk_px = math.abs(close - sl_px)
+    strategy.entry('L', strategy.long,  comment='BUY sc=' + str.tostring(sc))
+    strategy.exit ('LX','L', stop=sl_px, limit=close + risk_px * rr_exit)
+
+if sell_edge and strategy.position_size == 0
+    sl_px   = math.max(high, high[1], high[2]) + atr_v * slBuff * _slScl
+    risk_px = math.abs(sl_px - close)
+    strategy.entry('S', strategy.short, comment='SELL sc=' + str.tostring(sc))
+    strategy.exit ('SX','S', stop=sl_px, limit=close - risk_px * rr_exit)
+
+plotshape(buy_edge  ? low  : na, 'BUY',  shape.labelup,   location.belowbar, #00e6a1, size=size.small, text='B', textcolor=color.white)
+plotshape(sell_edge ? high : na, 'SELL', shape.labeldown, location.abovebar, #e60400, size=size.small, text='S', textcolor=color.white)
+plot(ema200, '200 EMA', color=color.new(#b2b5be, 50))

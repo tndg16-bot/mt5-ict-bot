@@ -84,6 +84,16 @@ SYMBOL_PROFILES = {
         "trail_start": 0.00030, "trail_min_step": 0.00005, "min_atr_filter": 0.00004,
         "scalp_tp_atr": 1.2, "swing_tp_atr": 2.5,
     },
+    "BTCUSDm": {
+        # contract_size=1, point=0.01 → point_value = LOT * 1 per point
+        # BTC M1 ATR ~100-300 USD, daily range ~2-5% (~1500-3500 USD at 67k)
+        # SL_BUFFER=100: covers ~1-2x M1 ATR noise
+        # MAX_SL=2000: ~3% of 67k, equivalent to GOLD's 20pt / 3300 = 0.6%... wider for BTC
+        "sl_buffer": 100.0, "max_sl": 2000.0, "min_rr": 3.0, "candle_ratio": 0.50,
+        "be_trigger": 50.0, "be_atr_ratio": 0.4, "be_min": 50.0, "be_max": 500.0,
+        "trail_start": 100.0, "trail_min_step": 20.0, "min_atr_filter": 50.0,
+        "scalp_tp_atr": 1.2, "swing_tp_atr": 2.5,
+    },
 }
 
 args = parse_args()
